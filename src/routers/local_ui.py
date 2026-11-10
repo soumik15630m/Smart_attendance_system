@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ipaddress
 import platform
 import socket
 from datetime import date
@@ -11,13 +10,15 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload
+from starlette.concurrency import run_in_threadpool
 
 from src.config import settings
 from src.database import get_db
 from src.models.attendance import Attendance
 from src.models.person import Person
 from src.services.script_runner import LocalScriptRunner, default_script_specs
+from src.utils.network import is_loopback_host as _is_loopback_client
 
 router = APIRouter(tags=["local-ui"])
 
@@ -31,20 +32,7 @@ class ScriptStartRequest(BaseModel):
     employee_id: str | None = Field(default=None, max_length=60)
 
 
-def _is_loopback_client(host: str | None) -> bool:
-    if not host:
-        return False
-    if host == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
-
-
 def ensure_local_access(request: Request) -> None:
-    if not settings.LOCAL_ONLY:
-        return
     client_host = request.client.host if request.client else None
     if not _is_loopback_client(client_host):
         raise HTTPException(
@@ -65,16 +53,19 @@ def _status_to_step(script_status: str) -> str:
 
 async def _db_summary(db: AsyncSession) -> dict[str, int | str | bool | None]:
     try:
-        people_count_result = await db.execute(select(func.count(Person.id)))
-        attendance_today_result = await db.execute(
-            select(func.count(Attendance.id)).where(
-                Attendance.date == date.today()  # noqa: DTZ011 - matches Attendance.date storage
+        result = await db.execute(
+            select(
+                select(func.count(Person.id)).scalar_subquery(),
+                select(func.count(Attendance.id))
+                .where(Attendance.date == date.today())
+                .scalar_subquery(),
             )
         )
+        people_count, attendance_today = result.one()
         return {
             "db_status": "up",
-            "people_count": int(people_count_result.scalar_one() or 0),
-            "attendance_today": int(attendance_today_result.scalar_one() or 0),
+            "people_count": int(people_count),
+            "attendance_today": int(attendance_today),
             "db_error": None,
         }
     except Exception as exc:  # noqa: BLE001 - surfaced as db_status/db_error, not raised
@@ -127,7 +118,8 @@ async def start_script(
 ):
     ensure_local_access(request)
     try:
-        state = SCRIPT_RUNNER.start_script(
+        state = await run_in_threadpool(
+            SCRIPT_RUNNER.start_script,
             script_id,
             payload.model_dump(exclude_none=True) if payload else {},
         )
@@ -144,7 +136,7 @@ async def start_script(
 async def stop_script(script_id: str, request: Request):
     ensure_local_access(request)
     try:
-        state = SCRIPT_RUNNER.stop_script(script_id)
+        state = await run_in_threadpool(SCRIPT_RUNNER.stop_script, script_id)
         return {"script": state}
     except KeyError:
         raise HTTPException(status_code=404, detail=f"Unknown script '{script_id}'.")
@@ -232,8 +224,8 @@ async def recent_attendance(
     try:
         query = (
             select(Attendance)
-            .options(selectinload(Attendance.person))
-            .order_by(Attendance.created_at.desc())
+            .options(joinedload(Attendance.person).defer(Person.embedding))
+            .order_by(Attendance.created_at.desc(), Attendance.id.desc())
             .limit(limit)
         )
         result = await db.execute(query)

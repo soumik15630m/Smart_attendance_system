@@ -3,7 +3,6 @@ import os
 import sys
 import threading
 import time
-import warnings
 from concurrent.futures import ThreadPoolExecutor
 
 import cv2
@@ -63,10 +62,7 @@ BLUR_WARMUP_SAMPLES = int(os.getenv("BLUR_WARMUP_SAMPLES", "20"))
 RETRY_BASE_SECONDS = float(os.getenv("RETRY_BASE_SECONDS", "1.5"))
 RETRY_MAX_SECONDS = float(os.getenv("RETRY_MAX_SECONDS", "10.0"))
 
-# Pick a recognition model automatically based on available compute unless
-# the user pins one explicitly: the larger backbone is worth it on GPU, but
-# can be a real drag on CPU-only boxes.
-FACE_MODEL_NAME = os.getenv("FACE_MODEL_NAME", "")
+# Model/provider selection is shared with enrollment in src.edge.vision.
 
 API_URL = f"http://{SERVER_IP}:{SERVER_PORT}/attendance/identify"
 WS_URL = f"ws://{SERVER_IP}:{SERVER_PORT}/ws/video-input"
@@ -84,9 +80,8 @@ if cuda_bin and os.path.exists(cuda_bin):
             except Exception:  # noqa: BLE001, S110 - CUDA path is optional
                 pass
 
-warnings.filterwarnings("ignore")
-import onnxruntime as ort
-from insightface.app import FaceAnalysis
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from src.edge.vision import create_face_analyzer, get_blur_score
 
 
 class ThreadedCamera:
@@ -101,6 +96,8 @@ class ThreadedCamera:
         self.lock = threading.Lock()
         self.ret, self.frame = self.capture.read()
         self.stopped = False
+        self.frame_id = 0
+        self.read_id = -1
 
     def start(self):
         threading.Thread(target=self.update, daemon=True).start()
@@ -117,12 +114,16 @@ class ThreadedCamera:
                 with self.lock:
                     self.ret = ret
                     self.frame = frame
+                    self.frame_id += 1
             else:
                 self.stop()
 
     def read(self):
         with self.lock:
+            if self.stopped or self.read_id == self.frame_id:
+                return False, None
             if self.frame is not None:
+                self.read_id = self.frame_id
                 return self.ret, self.frame.copy()
             return self.ret, None
 
@@ -146,7 +147,9 @@ class AsyncWebSocketClient:
     async def _main_loop(self) -> None:
         while True:
             try:
-                async with websockets.connect(self.uri) as websocket:
+                async with websockets.connect(
+                    self.uri, additional_headers={"X-API-Key": os.getenv("API_KEY", "")}
+                ) as websocket:
                     print("Connected to Stream Relay")
                     while True:
                         frame_bytes = await self.queue.get()
@@ -156,52 +159,27 @@ class AsyncWebSocketClient:
 
     def send_frame(self, frame_bytes: bytes) -> None:
         if self.loop.is_running():
-            if self.queue.full():
-                try:
-                    self.queue.get_nowait()
-                except Exception:  # noqa: BLE001, S110 - queue already drained
-                    pass
-            self.loop.call_soon_threadsafe(self.queue.put_nowait, frame_bytes)
+            self.loop.call_soon_threadsafe(self._offer_frame, frame_bytes)
+
+    def _offer_frame(self, frame_bytes: bytes) -> None:
+        if self.queue.full():
+            self.queue.get_nowait()
+        self.queue.put_nowait(frame_bytes)
 
 
-print("[-] Loading AI Models...")
+app = None
+ws_client = None
 
-provider_list = ["CPUExecutionProvider"]
-ctx_id = -1
-det_size = (416, 416)
-mode_name = "CPU OPTIMIZED"
-auto_model = "buffalo_s"
 
-try:
-    available_providers = ort.get_available_providers()
-    if "CUDAExecutionProvider" in available_providers:
-        print("    CUDA Detected! Attempting to initialize GPU mode...")
-        provider_list = ["CUDAExecutionProvider", "CPUExecutionProvider"]
-        ctx_id = 0
-        det_size = (640, 640)
-        mode_name = "GPU PURE PRECISION"
-        auto_model = "buffalo_l"
-    else:
-        print("    CUDA Not Found. Using Multi-threaded CPU mode.")
+def initialize_runtime():
+    global app, ws_client
+    app = create_face_analyzer()
+    ws_client = AsyncWebSocketClient(WS_URL)
 
-except Exception as e:  # noqa: BLE001 - any provider-check failure falls back to CPU
-    print(f"    Error checking CUDA: {e}. Falling back to CPU.")
-
-# Larger backbone (buffalo_l) when we've got GPU headroom, smaller
-# (buffalo_s) on CPU-only hardware where every millisecond counts. An
-# explicit FACE_MODEL_NAME env var always wins.
-resolved_model_name = FACE_MODEL_NAME or auto_model
-
-print(f"[-] Mode: {mode_name} | Resolution: {det_size} | Model: {resolved_model_name}")
-
-app = FaceAnalysis(name=resolved_model_name, providers=provider_list)
-app.prepare(ctx_id=ctx_id, det_size=det_size)
-print(" AI Ready.")
-
-ws_client = AsyncWebSocketClient(WS_URL)
 
 latest_frame = None
 frame_lock = threading.Lock()
+frame_ready = threading.Event()
 running = True
 
 tracks: dict = {}
@@ -218,13 +196,6 @@ recognition_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="rec
 def get_brightness(frame):
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     return np.mean(gray)
-
-
-def get_blur_score(gray_crop):
-    """Higher = sharper. Motion blur / out-of-focus frames score low."""
-    if gray_crop.size == 0:
-        return 0.0
-    return cv2.Laplacian(gray_crop, cv2.CV_64F).var()
 
 
 def iou(box_a, box_b):
@@ -274,7 +245,7 @@ class FpsMeter:
         self._last_tick = None
 
     def tick(self):
-        now = time.time()
+        now = time.monotonic()
         if self._last_tick is not None:
             interval = now - self._last_tick
             if 0 < interval < 1.0:
@@ -310,14 +281,15 @@ class FaceTrack:
         self.smoothed_bbox = np.array(bbox, dtype=float)
         self.center = self._center(bbox)
         self.stable_frames = 0
-        self.last_seen = time.time()
+        self.last_seen = time.monotonic()
 
         self.name = "Scanning..."
         self.color = (0, 255, 255)
         self.locked = False  # True once confidently identified; stops re-querying
         self.last_attempt = 0.0
         self.consecutive_misses = 0  # drives exponential retry backoff
-        self._matched_face = None  # last detected face object matched to this track
+        self._matched_face = None
+        self.pending = False
 
     @staticmethod
     def _center(bbox):
@@ -338,7 +310,7 @@ class FaceTrack:
             + (1 - BBOX_SMOOTHING_ALPHA) * self.smoothed_bbox
         )
         self.center = new_center
-        self.last_seen = time.time()
+        self.last_seen = time.monotonic()
 
         if moved <= tolerance:
             cap = fps_meter.frames_for(STABILITY_SECONDS) * 4
@@ -353,10 +325,11 @@ class FaceTrack:
         return self.stable_frames >= fps_meter.frames_for(STABILITY_SECONDS)
 
     def can_attempt(self, now):
-        if self.locked:
+        if self.locked or self.pending:
             return False
         backoff = min(
-            RETRY_MAX_SECONDS, RETRY_BASE_SECONDS * (2**self.consecutive_misses)
+            RETRY_MAX_SECONDS,
+            RETRY_BASE_SECONDS * (2 ** min(self.consecutive_misses, 16)),
         )
         return (now - self.last_attempt) > backoff
 
@@ -372,12 +345,20 @@ class FaceTrack:
         )
 
 
+recognition_slots = threading.BoundedSemaphore(2)
+http_local = threading.local()
+
+
 def verify_face_worker(embedding_list, track_id):
     try:
         headers = {"X-API-Key": os.getenv("API_KEY", "")}
         payload = {"embedding": embedding_list, "camera_id": "Pro_Cam_01"}
 
-        response = requests.post(API_URL, json=payload, headers=headers, timeout=5)
+        if not hasattr(http_local, "session"):
+            http_local.session = requests.Session()
+        response = http_local.session.post(
+            API_URL, json=payload, headers=headers, timeout=5
+        )
 
         if response.status_code == 200:
             data = response.json()
@@ -413,11 +394,22 @@ def verify_face_worker(embedding_list, track_id):
             if track is not None:
                 track.consecutive_misses += 1
 
+    finally:
+        with tracks_lock:
+            track = tracks.get(track_id)
+            if track is not None:
+                track.pending = False
+        recognition_slots.release()
+
 
 def ai_worker():
     global _next_track_id
+    previous_frame = None
     while running:
-        img_copy = latest_frame_snapshot()
+        if not frame_ready.wait(0.1):
+            continue
+        frame_ready.clear()
+        img_copy, previous_frame = latest_frame_snapshot(previous_frame)
 
         if img_copy is None:
             time.sleep(0.01)
@@ -436,9 +428,10 @@ def ai_worker():
         min_face_width = MIN_FACE_WIDTH_RATIO * frame_width
 
         gray_frame = cv2.cvtColor(img_copy, cv2.COLOR_BGR2GRAY)
-        img_rgb = cv2.cvtColor(img_copy, cv2.COLOR_BGR2RGB)
-        faces = app.get(img_rgb)
-        now = time.time()
+        # InsightFace expects OpenCV BGR, exactly as enrollment does.
+        assert app is not None
+        faces = app.get(img_copy)
+        now = time.monotonic()
 
         valid_faces = [
             f
@@ -456,17 +449,20 @@ def ai_worker():
 
             unmatched_faces = list(valid_faces)
             for track in tracks.values():
+                track._matched_face = None
                 if not unmatched_faces:
-                    break
+                    continue
                 best_face, best_iou = None, IOU_MATCH_THRESHOLD
-                for face in unmatched_faces:
+                best_index = -1
+                for face_index, face in enumerate(unmatched_faces):
                     score = iou(track.smoothed_bbox, face.bbox)
                     if score > best_iou:
                         best_face, best_iou = face, score
+                        best_index = face_index
                 if best_face is not None:
                     track.update(best_face.bbox)
                     track._matched_face = best_face
-                    unmatched_faces.remove(best_face)
+                    unmatched_faces.pop(best_index)
                 else:
                     track._matched_face = None
 
@@ -495,20 +491,33 @@ def ai_worker():
                 if not track.blur_is_acceptable(blur_score):
                     continue
 
-                track.last_attempt = now
-                recognition_executor.submit(
-                    verify_face_worker, face.embedding.tolist(), track.id
-                )
+                if recognition_slots.acquire(blocking=False):
+                    track.last_attempt = now
+                    track.pending = True
+                    try:
+                        recognition_executor.submit(
+                            verify_face_worker, face.embedding.tolist(), track.id
+                        )
+                    except RuntimeError:
+                        track.pending = False
+                        recognition_slots.release()
+                        raise
 
 
-def latest_frame_snapshot():
+def latest_frame_snapshot(previous_frame=None):
     with frame_lock:
-        return None if latest_frame is None else latest_frame.copy()
+        # Event notifications may race with snapshots. Identity prevents a
+        # second inference on the same captured array without another copy.
+        if latest_frame is None or latest_frame is previous_frame:
+            return None, previous_frame
+        return latest_frame.copy(), latest_frame
 
 
 def start_camera():
     global latest_frame, running
 
+    initialize_runtime()
+    assert ws_client is not None
     print("[-] Starting Threaded Camera...")
     cam = ThreadedCamera(CAMERA_INDEX).start()
 
@@ -520,6 +529,9 @@ def start_camera():
         ret, frame = cam.read()
 
         if not ret or frame is None:
+            if cam.stopped:
+                running = False
+                break
             time.sleep(0.01)
             continue
 
@@ -527,6 +539,7 @@ def start_camera():
 
         with frame_lock:
             latest_frame = frame
+        frame_ready.set()
 
         vis_frame = frame.copy()
 
@@ -572,6 +585,9 @@ def start_camera():
             cam.stop()
             break
 
+    running = False
+    cam.stop()
+    recognition_executor.shutdown(wait=True, cancel_futures=True)
     cv2.destroyAllWindows()
 
 

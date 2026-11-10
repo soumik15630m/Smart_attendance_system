@@ -11,14 +11,25 @@ import os
 os.environ.setdefault(
     "DATABASE_URL", "postgresql+asyncpg://user:password@localhost:5432/test_db"
 )
-os.environ.setdefault("DEBUG", "true")
+os.environ["DEBUG"] = "true"
+os.environ["API_KEY"] = ""
 os.environ.setdefault("LOCAL_ONLY", "false")
 
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession
+
+# Session fixtures create/drop tables: refuse a production-looking database.
+_database_name = make_url(os.environ["DATABASE_URL"]).database or ""
+if not (
+    _database_name.startswith("test_") or _database_name.endswith(("_test", "_tests"))
+):
+    raise pytest.UsageError(
+        "DATABASE_URL must name a dedicated test_*, *_test or *_tests database"
+    )
 
 from src.database import engine, get_db
 from src.models import (  # noqa: F401 - registers tables on Base.metadata
@@ -114,7 +125,7 @@ async def client_with_raising_cache(db_session, raising_cache):
     app.dependency_overrides[get_db] = _get_db
     app.dependency_overrides[get_redis] = _get_redis
 
-    transport = ASGITransport(app=app)
+    transport = ASGITransport(app=app, client=("127.0.0.1", 12345))
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         yield ac
 
@@ -134,7 +145,7 @@ async def client(db_session, fake_cache):
     app.dependency_overrides[get_db] = _get_db
     app.dependency_overrides[get_redis] = _get_redis
 
-    transport = ASGITransport(app=app)
+    transport = ASGITransport(app=app, client=("127.0.0.1", 12345))
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         yield ac
 

@@ -140,21 +140,39 @@ class LocalScriptRunner:
             process.wait(timeout=5)
         except subprocess.TimeoutExpired:
             process.kill()
+            process.wait(timeout=5)
 
         with self._lock:
             state.logs.append("Stop signal sent.")
             return self._serialize_script(spec, state)
 
+    def shutdown(self) -> None:
+        """Stop child processes owned by this runner before the API exits."""
+        with self._lock:
+            running = [
+                key
+                for key, state in self._states.items()
+                if state.status in {"running", "stopping"}
+            ]
+        for script_id in running:
+            try:
+                self.stop_script(script_id)
+            except RuntimeError:
+                # A child can finish between the snapshot and stop_script.
+                if self.get_status(script_id) in {"running", "stopping"}:
+                    raise
+
     def _stream_output(self, script_id: str, process: subprocess.Popen[str]) -> None:
+        # start_script always creates a PIPE; avoid a second lifecycle for a
+        # no-stdout process that this runner never creates.
+        assert process.stdout is not None
         try:
-            if process.stdout is not None:
-                for line in process.stdout:
-                    message = line.rstrip()
-                    if message:
-                        self._append_log(script_id, message)
+            for line in process.stdout:
+                message = line.rstrip()
+                if message:
+                    self._append_log(script_id, message)
         finally:
-            if process.stdout is not None:
-                process.stdout.close()
+            process.stdout.close()
 
             return_code = process.wait()
             with self._lock:

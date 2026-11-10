@@ -81,3 +81,23 @@ async def test_register_person_generic_exception_returns_500(
     )
     assert resp.status_code == 500
     assert "connection to server was lost" in resp.json()["detail"]
+
+
+async def test_enrollment_integrity_failure_rolls_back(
+    client, sample_embedding, monkeypatch, db_session
+):
+    from sqlalchemy import func, select
+    from sqlalchemy.exc import IntegrityError
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from src.models.person import Person
+
+    async def fail(*args, **kwargs):
+        raise IntegrityError("INSERT", {}, Exception("duplicate"))
+
+    monkeypatch.setattr(AsyncSession, "commit", fail)
+    response = await client.post(
+        "/persons/register", json=_person_payload(embedding=sample_embedding)
+    )
+    assert response.status_code == 400
+    assert await db_session.scalar(select(func.count()).select_from(Person)) == 0

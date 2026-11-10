@@ -43,3 +43,9 @@ dump.rdb
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local verification reports
+.coverage*
+coverage.xml
+htmlcov/
+mutation-results.json

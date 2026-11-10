@@ -1,15 +1,17 @@
 import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload
 
 from src.database import get_db
 from src.models.attendance import Attendance
+from src.models.person import Person
 from src.redis_config import get_redis
 from src.schemas.attendance import AttendanceRead
+from src.schemas.embedding import Embedding
 from src.services.attendance import AttendanceService
 from src.services.recognition import RecognitionService
 from src.utils.security import verify_api_key
@@ -20,8 +22,8 @@ router = APIRouter(
 
 
 class IdentifyRequest(BaseModel):
-    embedding: list[float]
-    camera_id: str
+    embedding: Embedding
+    camera_id: str = Field(min_length=1, max_length=100)
 
 
 @router.post("/identify")
@@ -77,20 +79,24 @@ async def get_attendance_history(
     """
     Fetch attendance history with optional date filtering.
     """
-    query = select(Attendance).options(selectinload(Attendance.person))
+    query = select(Attendance).options(
+        joinedload(Attendance.person).defer(Person.embedding)
+    )
 
     if date:
         try:
-            filter_date = datetime.datetime.strptime(  # noqa: DTZ007 - date-only filter
-                date, "%Y-%m-%d"
-            ).date()
+            filter_date = datetime.datetime.strptime(date, "%Y-%m-%d").date()
             query = query.where(Attendance.date == filter_date)
         except ValueError:
             raise HTTPException(
                 status_code=400, detail="Invalid date format. Use YYYY-MM-DD"
             )
 
-    query = query.order_by(Attendance.created_at.desc()).offset(skip).limit(limit)
+    query = (
+        query.order_by(Attendance.created_at.desc(), Attendance.id.desc())
+        .offset(skip)
+        .limit(limit)
+    )
 
     result = await db.execute(query)
     return result.scalars().all()

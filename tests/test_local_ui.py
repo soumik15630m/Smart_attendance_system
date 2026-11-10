@@ -44,9 +44,11 @@ def test_ensure_local_access_blocks_remote(monkeypatch):
     assert exc_info.value.status_code == 403
 
 
-def test_ensure_local_access_skips_check_when_disabled(monkeypatch):
+def test_dashboard_stays_local_when_api_is_remote(monkeypatch):
     monkeypatch.setattr(settings, "LOCAL_ONLY", False)
-    ensure_local_access(_fake_request("8.8.8.8"))  # should not raise
+    with pytest.raises(HTTPException) as exc:
+        ensure_local_access(_fake_request("8.8.8.8"))
+    assert exc.value.status_code == 403
 
 
 # --- _db_summary ----------------------------------------------------------
@@ -228,3 +230,53 @@ async def test_start_stop_logs_roundtrip_with_real_subprocess(client):
         await asyncio.sleep(0.05)
 
     assert status in {"failed", "completed"}
+
+
+async def test_stop_script_wait_does_not_freeze_api(client, monkeypatch):
+    import asyncio
+    import threading
+
+    started = threading.Event()
+    release = threading.Event()
+
+    def stop(script_id):
+        started.set()
+        assert release.wait(2), "The API event loop froze during child shutdown"
+        return {"id": script_id, "status": "stopped"}
+
+    monkeypatch.setattr(SCRIPT_RUNNER, "stop_script", stop)
+    task = asyncio.create_task(client.post("/ui/api/scripts/camera_client/stop"))
+    try:
+        assert await asyncio.to_thread(started.wait, 1)
+        assert not task.done()
+        assert (await client.get("/health/")).status_code == 200
+    finally:
+        release.set()
+    assert (await task).json()["script"]["status"] == "stopped"
+
+
+@pytest.mark.parametrize(
+    "status,expected",
+    [("running", "in_progress"), ("completed", "complete"), ("failed", "blocked")],
+)
+async def test_onboarding_reflects_process_outcomes(
+    client, monkeypatch, status, expected
+):
+    scripts = SCRIPT_RUNNER.list_scripts()
+    for script in scripts:
+        script["status"] = status
+    monkeypatch.setattr(SCRIPT_RUNNER, "list_scripts", lambda: scripts)
+    response = await client.get("/ui/api/onboarding")
+    assert response.status_code == 200
+    steps = {step["id"]: step for step in response.json()["steps"]}
+    assert steps["gpu"]["status"] == expected
+    assert steps["enroll"]["status"] == expected
+
+
+async def test_dashboard_missing_asset_is_reported(client, monkeypatch, tmp_path):
+    from src.routers import local_ui
+
+    monkeypatch.setattr(local_ui, "WEBUI_DIR", tmp_path)
+    response = await client.get("/ui")
+    assert response.status_code == 500
+    assert "missing" in response.json()["detail"].lower()

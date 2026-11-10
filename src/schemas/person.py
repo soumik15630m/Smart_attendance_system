@@ -2,6 +2,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .embedding import Embedding
+
 
 class PersonBase(BaseModel):
     name: str = Field(..., min_length=2, max_length=100, examples=["John Doe"])
@@ -11,9 +13,7 @@ class PersonBase(BaseModel):
 
 
 class PersonCreate(PersonBase):
-    embedding: list[float] = Field(
-        ..., min_length=512, max_length=512, description="512-dim face vector"
-    )
+    embedding: Embedding
 
 
 class PersonRead(PersonBase):

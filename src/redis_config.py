@@ -5,6 +5,7 @@ import platform
 import shlex
 import shutil
 import subprocess
+import time
 from typing import Protocol
 from urllib.parse import urlparse
 
@@ -45,6 +46,39 @@ class CacheClient(Protocol):
     async def close(self) -> None: ...
 
 
+class CacheCircuitOpen(ConnectionError):
+    """A known outage is in its backoff window; no request was attempted."""
+
+
+class CircuitBreakerCache:
+    """Avoid a network timeout on every frame while a cache is unavailable.
+
+    The database remains the daily-uniqueness authority during the retry window.
+    """
+
+    def __init__(self, backend: CacheClient):
+        self.backend = backend
+        self.retry_at = 0.0
+
+    async def _call(self, method, *args):
+        if time.monotonic() < self.retry_at:
+            raise CacheCircuitOpen("Cache circuit open")
+        try:
+            return await getattr(self.backend, method)(*args)
+        except Exception:
+            self.retry_at = time.monotonic() + 5.0
+            raise
+
+    async def get(self, key: str) -> str | None:
+        return await self._call("get", key)
+
+    async def setex(self, key: str, ttl_seconds: int, value: str) -> None:
+        await self._call("setex", key, ttl_seconds, value)
+
+    async def close(self) -> None:
+        await self.backend.close()
+
+
 class RedisTcpCache:
     def __init__(self, client: Redis):
         self.client = client
@@ -66,7 +100,7 @@ class UpstashRestCache:
         self.client = httpx.AsyncClient(
             base_url=rest_url.rstrip("/"),
             headers={"Authorization": f"Bearer {token}"},
-            timeout=5.0,
+            timeout=0.5,
         )
 
     async def _run(self, *command: str) -> object | None:
@@ -267,13 +301,20 @@ def _spawn_detached(command: list[str], cwd: str | None = None) -> None:
 
 async def _build_redis_cache() -> RedisTcpCache:
     redis = (
-        Redis.from_url(REDIS_URL, decode_responses=True)
+        Redis.from_url(
+            REDIS_URL,
+            decode_responses=True,
+            socket_timeout=0.5,
+            socket_connect_timeout=0.5,
+        )
         if REDIS_URL
         else Redis(
             host=REDIS_HOST,
             port=REDIS_PORT,
             db=REDIS_DB,
             decode_responses=True,
+            socket_timeout=0.5,
+            socket_connect_timeout=0.5,
         )
     )
     try:
@@ -375,7 +416,7 @@ async def _build_cache_client() -> CacheClient:
             try:
                 await upstash_cache.ping()
                 print("Cache backend: Upstash REST")
-                return upstash_cache
+                return CircuitBreakerCache(upstash_cache)
             except Exception as error:  # noqa: BLE001 - falls back to Redis TCP
                 await upstash_cache.close()
                 print(f"Upstash REST unavailable: {error}")
@@ -385,19 +426,16 @@ async def _build_cache_client() -> CacheClient:
                 "Falling back to automatic cache detection."
             )
 
-    if backend in {"auto", "redis", "upstash_rest"}:
-        try:
-            cache = await _build_redis_cache()
-            print("Cache backend: Redis TCP")
-            return cache
-        except Exception as error:  # noqa: BLE001 - triggers local Redis auto-start
-            print(f"Redis unavailable: {error}")
-            await _start_local_redis_if_needed(error)
-            cache = await _build_redis_cache()
-            print("Cache backend: Redis TCP (auto-started local)")
-            return cache
-
-    raise RuntimeError(f"Unsupported CACHE_BACKEND: {backend}")
+    try:
+        cache = await _build_redis_cache()
+        print("Cache backend: Redis TCP")
+        return CircuitBreakerCache(cache)
+    except Exception as error:  # noqa: BLE001 - triggers local Redis auto-start
+        print(f"Redis unavailable: {error}")
+        await _start_local_redis_if_needed(error)
+        cache = await _build_redis_cache()
+        print("Cache backend: Redis TCP (auto-started local)")
+        return CircuitBreakerCache(cache)
 
 
 async def init_cache() -> None:
@@ -408,8 +446,10 @@ async def shutdown_cache() -> None:
     global _cache_client
     async with _cache_lock:
         if _cache_client is not None:
-            await _cache_client.close()
-            _cache_client = None
+            try:
+                await _cache_client.close()
+            finally:
+                _cache_client = None
 
 
 async def get_cache_client() -> CacheClient:

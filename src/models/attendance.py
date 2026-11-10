@@ -1,6 +1,6 @@
 from datetime import date
 
-from sqlalchemy import Date, ForeignKey, UniqueConstraint
+from sqlalchemy import Date, ForeignKey, Index, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .base import Base, TimestampMixin
@@ -19,6 +19,8 @@ class Attendance(Base, TimestampMixin):
     person = relationship("Person", back_populates="attendance_logs")
     __table_args__ = (
         UniqueConstraint("person_id", "date", name="uq_person_attendance_daily"),
+        Index("ix_attendance_recent", "created_at", "id"),
+        Index("ix_attendance_date_recent", "date", "created_at", "id"),
     )
 
     def __repr__(self):

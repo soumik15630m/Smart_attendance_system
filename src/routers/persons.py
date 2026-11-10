@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.future import select
 
 from src.database import get_db
 from src.models.person import Person
@@ -17,6 +17,8 @@ router = APIRouter(
 @router.post("/register", response_model=PersonRead)
 async def register_person(person_in: PersonCreate, db: AsyncSession = Depends(get_db)):
     """Register person and block duplicate IDs or embeddings."""
+
+    await db.execute(text("SELECT pg_advisory_xact_lock(74132901)"))
 
     if person_in.employee_id:
         query = select(Person).where(Person.employee_id == person_in.employee_id)
@@ -48,7 +50,6 @@ async def register_person(person_in: PersonCreate, db: AsyncSession = Depends(ge
     db.add(new_person)
     try:
         await db.commit()
-        await db.refresh(new_person)
         return new_person
     except IntegrityError:
         await db.rollback()

@@ -201,3 +201,61 @@ def test_list_scripts_reflects_state_changes(tmp_path):
     after = runner.list_scripts()
     assert after[0]["status"] == "completed"
     assert after[0]["exit_code"] == 0
+
+
+def test_shutdown_stops_owned_child_processes(tmp_path):
+    runner = _runner(tmp_path, script_body="import time; time.sleep(30)")
+    runner.start_script("demo")
+    process = runner._states["demo"].process
+    runner.shutdown()
+    assert _wait_until(lambda: runner.get_status("demo") == "stopped")
+    assert process.poll() is not None
+    runner.shutdown()  # idempotent after all children exit
+
+
+def test_spawn_failure_leaves_runner_idle(tmp_path, monkeypatch):
+    import subprocess
+
+    def fail(*args, **kwargs):
+        raise OSError("executable unavailable")
+
+    monkeypatch.setattr(subprocess, "Popen", fail)
+    runner = _runner(tmp_path)
+    with pytest.raises(RuntimeError, match="Unable to start"):
+        runner.start_script("demo")
+    assert runner.get_status("demo") == "idle"
+
+
+def test_stop_kills_and_reaps_unresponsive_child(tmp_path):
+    import subprocess
+    from unittest.mock import Mock
+
+    runner = _runner(tmp_path)
+    process = Mock(wait=Mock(side_effect=[subprocess.TimeoutExpired("demo", 5), -9]))
+    state = runner._states["demo"]
+    state.status = "running"
+    state.process = process
+    runner.stop_script("demo")
+    process.terminate.assert_called_once()
+    process.kill.assert_called_once()
+    assert process.wait.call_count == 2
+
+
+@pytest.mark.parametrize("finished", [True, False])
+def test_shutdown_handles_child_exit_race_and_reports_real_failure(
+    tmp_path, monkeypatch, finished
+):
+    runner = _runner(tmp_path)
+    runner._states["demo"].status = "running"
+
+    def stop(script_id):
+        if finished:
+            runner._states[script_id].status = "completed"
+        raise RuntimeError("stop failed")
+
+    monkeypatch.setattr(runner, "stop_script", stop)
+    if finished:
+        runner.shutdown()
+    else:
+        with pytest.raises(RuntimeError, match="stop failed"):
+            runner.shutdown()

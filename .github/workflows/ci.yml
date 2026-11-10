@@ -127,7 +127,13 @@ jobs:
       - name: Run Tests With Coverage
         env:
           DATABASE_URL: postgresql+asyncpg://user:password@localhost:5432/test_db
-        run: pytest --cov=src --cov-report=term-missing --cov-report=xml
+        run: pytest --cov=src --cov-branch --cov-report=term-missing --cov-report=xml --cov-fail-under=95.1
+
+      - name: Check Targeted Production Mutations
+        if: matrix.python-version == '3.12'
+        env:
+          DATABASE_URL: postgresql+asyncpg://user:password@localhost:5432/test_db
+        run: python scripts/mutation_check.py --output mutation-results.json
 
       - name: Upload Coverage Report
         uses: actions/upload-artifact@v4
@@ -185,6 +191,7 @@ jobs:
             -e REDIS_HOST=smoke-redis \
             -e AUTO_START_LOCAL_REDIS=false \
             -e DEBUG=true \
+            -e LOCAL_ONLY=false \
             smart-attendance:test
 
           for i in $(seq 1 30); do
@@ -192,6 +199,7 @@ jobs:
             sleep 1
           done
           curl -fsS http://localhost:8000/health/
+          curl -fsS http://localhost:8000/health/db
 
           docker logs smoke-app
           docker rm -f smoke-app smoke-postgres smoke-redis
