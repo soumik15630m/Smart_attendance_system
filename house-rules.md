@@ -4,6 +4,18 @@ Working rules for agents in the Smart Attendance System repository. Read this
 file at the start of every session as required by AGENTS.md. Keep both files
 tracked so the instructions travel with the repository.
 
+## Project goal
+
+- Build face detection that meets the highest industry standards for accuracy,
+  robustness, and reliability, with the best achievable performance on the
+  supported hardware. Evaluate quality on representative real-world conditions.
+- Correctness comes first. Never sacrifice detection quality, recognition
+  accuracy, or attendance correctness for lower latency, higher throughput,
+  or lower resource use. Reject optimizations that compromise these guarantees.
+- Optimize from measured bottlenecks. Accept a performance improvement only
+  with reproducible benchmarks and regression evidence that correctness and
+  quality are preserved. Do not claim industry-leading quality without evidence.
+
 ## Ownership and writing
 
 - Author and commit as soumik15630m <soumik15630m@gmail.com>. Check both author
