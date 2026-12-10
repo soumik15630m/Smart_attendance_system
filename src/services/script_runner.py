@@ -6,7 +6,7 @@ import sys
 import threading
 from collections import deque
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -104,7 +104,7 @@ class LocalScriptRunner:
                 raise RuntimeError(f"Unable to start {script_id}: {exc}") from exc
 
             state.status = "running"
-            state.started_at = datetime.now(timezone.utc)
+            state.started_at = datetime.now(UTC)
             state.finished_at = None
             state.exit_code = None
             state.stop_requested = False
@@ -178,7 +178,7 @@ class LocalScriptRunner:
             with self._lock:
                 state = self._states[script_id]
                 state.exit_code = return_code
-                state.finished_at = datetime.now(timezone.utc)
+                state.finished_at = datetime.now(UTC)
 
                 if state.stop_requested:
                     state.status = "stopped"

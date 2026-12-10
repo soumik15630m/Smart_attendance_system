@@ -387,7 +387,7 @@ async def test_history_ties_have_stable_newest_id_order(
     person = Person(name="History", embedding=sample_embedding)
     db_session.add(person)
     await db_session.flush()
-    timestamp = datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
+    timestamp = datetime.datetime(2026, 1, 1, tzinfo=datetime.UTC)
     records = [
         Attendance(
             person_id=person.id, date=datetime.date(2026, 1, i), created_at=timestamp
