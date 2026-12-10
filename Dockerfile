@@ -14,8 +14,13 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y \
 
 COPY requirements.txt .
 # setuptools/wheel pinned to patched versions (CVE-2025-47273, CVE-2026-24049).
+# ensurepip's bundled wheels are the base image's own vendored copies, stuck
+# at whatever setuptools/pip shipped with this Python release; they're unused
+# once pip is already installed, but Trivy still flags their vulnerable
+# versions, so drop them rather than just upgrading the active site-packages copy.
 RUN pip install --upgrade pip "setuptools>=78.1.1" "wheel>=0.46.2" && \
-    pip install --no-cache-dir -r requirements.txt
+    pip install --no-cache-dir -r requirements.txt && \
+    rm -rf /usr/local/lib/python3*/ensurepip/_bundled
 
 COPY . .
 
