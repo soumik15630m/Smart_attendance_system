@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        python-version: ["3.11", "3.12", "3.13"]
     # numpy is pinned <2.0 for AI-stack compatibility; 3.13 wheels for that
     # range are not guaranteed, so treat 3.13 as experimental rather than
     # blocking the pipeline on it.
@@ -90,7 +90,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        python-version: ["3.11", "3.12", "3.13"]
     continue-on-error: ${{ matrix.python-version == '3.13' }}
     services:
       postgres:

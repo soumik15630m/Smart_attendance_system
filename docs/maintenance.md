@@ -1,6 +1,6 @@
 # Development, correctness and performance
 
-Use the existing checkout. Install `requirements-dev.txt` in a Python 3.10-3.12
+Use the existing checkout. Install `requirements-dev.txt` in a Python 3.11-3.12
 virtual environment. PostgreSQL with pgvector is required. Redis is required for
 running the server; most tests use a controlled cache and still exercise real
 PostgreSQL. GPU/CUDA and a camera are optional edge-device prerequisites.

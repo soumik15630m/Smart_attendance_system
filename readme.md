@@ -110,7 +110,7 @@ smart-attendance-system/
     * Client: Windows / Linux
 * **Runtime**
 
-    * Python 3.10+ or Docker Desktop
+    * Python 3.11+ or Docker Desktop
 * **Hardware**
 
     * NVIDIA GPU recommended for client (CUDA 12.x)

@@ -82,7 +82,7 @@ tracked so the instructions travel with the repository.
   downgrade behavior against a disposable PostgreSQL database with pgvector.
   Never run destructive tests or migrations against a user's live database.
 - Keep support compatible with the Python floor in pyproject.toml (currently
-  Python 3.10). Keep pyproject.toml and requirements.txt dependency declarations
+  Python 3.11). Keep pyproject.toml and requirements.txt dependency declarations
   in sync using scripts/check_deps_sync.py.
 - Recognition thresholds, cooldown policy, access policy, and data-retention
   behavior affect users. Do not silently change them as incidental cleanup.
