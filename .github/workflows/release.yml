@@ -27,6 +27,7 @@ jobs:
           else
             echo "name=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
           fi
+          echo "image=ghcr.io/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
 
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -49,8 +50,8 @@ jobs:
           context: .
           push: true
           tags: |
-            ghcr.io/${{ github.repository }}:${{ steps.tag.outputs.name }}
-            ghcr.io/${{ github.repository }}:latest
+            ${{ steps.tag.outputs.image }}:${{ steps.tag.outputs.name }}
+            ${{ steps.tag.outputs.image }}:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
