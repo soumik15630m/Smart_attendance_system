@@ -49,6 +49,9 @@ ignore = ["B008"]  # FastAPI's Depends() idiom requires calls in argument defaul
 
 [tool.ruff.lint.per-file-ignores]
 "scripts/camera_client.py" = ["E402"]  # Project path initialization precedes the shared edge-helper import
+"scripts/register_face.py" = ["E402"]  # sys.path setup and CUDA DLL path precede the edge-helper import
+"scripts/show_attendance.py" = ["E402"]  # sys.path and .env setup precede the src imports
+"tests/conftest.py" = ["E402"]  # DATABASE_URL/env defaults must be set before importing src.config consumers
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

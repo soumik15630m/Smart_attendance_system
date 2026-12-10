@@ -55,7 +55,7 @@ async def test_attendance_defaults_method_to_face_bio(db_session):
     db_session.add(person)
     await db_session.flush()
 
-    attendance = Attendance(person_id=person.id, date=datetime.date.today())  # noqa: DTZ011
+    attendance = Attendance(person_id=person.id, date=datetime.date.today())
     db_session.add(attendance)
     await db_session.flush()
     await db_session.refresh(attendance)
@@ -68,7 +68,7 @@ async def test_attendance_repr_includes_person_id_and_date(db_session):
     db_session.add(person)
     await db_session.flush()
 
-    today = datetime.date.today()  # noqa: DTZ011
+    today = datetime.date.today()
     attendance = Attendance(person_id=person.id, date=today)
     db_session.add(attendance)
     await db_session.flush()
@@ -81,7 +81,7 @@ async def test_attendance_unique_per_person_per_day(db_session):
     db_session.add(person)
     await db_session.flush()
 
-    today = datetime.date.today()  # noqa: DTZ011
+    today = datetime.date.today()
     db_session.add(Attendance(person_id=person.id, date=today))
     await db_session.flush()
     db_session.add(Attendance(person_id=person.id, date=today))
@@ -95,7 +95,7 @@ async def test_deleting_person_cascades_to_attendance_logs(db_session):
     db_session.add(person)
     await db_session.flush()
 
-    attendance = Attendance(person_id=person.id, date=datetime.date.today())  # noqa: DTZ011
+    attendance = Attendance(person_id=person.id, date=datetime.date.today())
     db_session.add(attendance)
     await db_session.flush()
     attendance_id = attendance.id

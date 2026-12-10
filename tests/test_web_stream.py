@@ -1,7 +1,3 @@
-from typing import cast
-
-from fastapi import WebSocket
-
 """Tests for src/routers/web_stream.py.
 
 Covers the ConnectionManager fan-out logic (a failing/slow connection
@@ -11,7 +7,10 @@ Starlette's synchronous TestClient, which supports real websocket
 handshakes without needing a live server.
 """
 
+from typing import cast
+
 import pytest
+from fastapi import WebSocket
 from starlette.testclient import TestClient
 
 from src.config import settings

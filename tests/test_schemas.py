@@ -64,7 +64,7 @@ def test_person_read_from_attributes():
 
 def test_attendance_create_defaults_date_to_today():
     attendance = AttendanceCreate.model_validate({"person_id": 1})
-    assert attendance.date == datetime.date.today()  # noqa: DTZ011
+    assert attendance.date == datetime.date.today()
     assert attendance.method == "face_bio"
 
 
