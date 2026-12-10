@@ -29,3 +29,4 @@ jaraco.context>=6.1.0   # CVE-2026-23949: path traversal via malicious tar archi
 msgpack>=1.2.1          # GHSA-6v7p-g79w-8964: OOB read/crash on Unpacker reuse
 setuptools>=78.1.1      # CVE-2025-47273: path traversal in PackageIndex
 wheel>=0.46.2           # CVE-2026-24049: arbitrary code execution via malicious wheel
+pillow>=13.0.0          # CVE-2026-112895 and others: multiple CVEs fixed in 13.0.0
