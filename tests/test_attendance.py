@@ -111,7 +111,7 @@ async def test_history_filters_by_valid_date(client, sample_embedding):
 
     import datetime
 
-    today = datetime.date.today().isoformat()  # noqa: DTZ011
+    today = datetime.date.today().isoformat()
     resp = await client.get("/attendance/history", params={"date": today})
     assert resp.status_code == 200
     assert len(resp.json()) == 1

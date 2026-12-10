@@ -1,4 +1,3 @@
-import ipaddress
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -9,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
+from starlette.concurrency import run_in_threadpool
 
 from alembic import command  # type: ignore
 from src.config import settings
@@ -21,6 +21,8 @@ from src.routers import (
     persons_router,
     web_stream,
 )
+from src.routers.local_ui import SCRIPT_RUNNER
+from src.utils.network import is_loopback_host as _is_loopback_host
 
 WEBUI_DIR = Path(__file__).resolve().parent / "webui"
 
@@ -37,7 +39,7 @@ async def lifespan(app: FastAPI):
         alembic_cfg.set_main_option(
             "script_location", os.path.join(root_dir, "alembic")
         )
-        command.upgrade(alembic_cfg, "head")
+        await run_in_threadpool(command.upgrade, alembic_cfg, "head")
         print("Database is up to date.")
     except Exception as e:  # noqa: BLE001 - non-fatal, app continues to start
         print(f" Migration Warning: {e}")
@@ -49,15 +51,15 @@ async def lifespan(app: FastAPI):
         print(f"CRITICAL: Database connection failed! {e}")
     try:
         await init_cache()
-    except Exception as e:
-        print(f"CRITICAL: Cache initialization failed! {e}")
-        raise
-
-    yield
-
-    print("Server shutting down...")
-    await shutdown_cache()
-    await engine.dispose()
+        yield
+    finally:
+        try:
+            await run_in_threadpool(SCRIPT_RUNNER.shutdown)
+        finally:
+            try:
+                await shutdown_cache()
+            finally:
+                await engine.dispose()
 
 
 app = FastAPI(title=settings.PROJECT_NAME, version=settings.VERSION, lifespan=lifespan)
@@ -69,17 +71,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-
-def _is_loopback_host(host: str | None) -> bool:
-    if not host:
-        return False
-    if host == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
 
 
 @app.middleware("http")

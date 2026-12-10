@@ -1,13 +1,11 @@
 import argparse
 import os
-import warnings
+import sys
 
 import cv2
 import numpy as np
-import onnxruntime as ort
 import requests
 from dotenv import load_dotenv
-from insightface.app import FaceAnalysis
 
 load_dotenv()
 
@@ -43,37 +41,15 @@ if os.path.exists(cuda_bin):
         except Exception:  # noqa: BLE001, S110 - CUDA path is optional
             pass
 
-print("--------------------------------------------------")
-print("FACE REGISTRATION CLIENT")
-print(f"Target Server: {REG_URL}")
-print("--------------------------------------------------")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from src.edge.vision import create_face_analyzer, get_blur_score
 
-warnings.filterwarnings("ignore")
-
-# Must match camera_client.py's model choice exactly. Different insightface
-# model packs produce embeddings in different vector spaces, so registering
-# with one model and matching against another silently breaks recognition
-# (cosine distances become meaningless). We apply the same auto-selection
-# logic as camera_client.py (GPU -> buffalo_l, CPU-only -> buffalo_s) so
-# that, absent an explicit override, both scripts agree without the user
-# having to keep two env vars in sync by hand.
-try:
-    _providers = ort.get_available_providers()
-except Exception:  # noqa: BLE001 - falls back to CPU model choice
-    _providers = []
-_auto_model = "buffalo_l" if "CUDAExecutionProvider" in _providers else "buffalo_s"
-FACE_MODEL_NAME = os.getenv("FACE_MODEL_NAME", "") or _auto_model
-
-app = FaceAnalysis(
-    name=FACE_MODEL_NAME, providers=["CUDAExecutionProvider", "CPUExecutionProvider"]
-)
-app.prepare(ctx_id=0, det_size=(640, 640))
+app = None
 
 
-def get_blur_score(gray_crop):
-    if gray_crop.size == 0:
-        return 0.0
-    return cv2.Laplacian(gray_crop, cv2.CV_64F).var()
+def initialize_runtime():
+    global app
+    app = create_face_analyzer()
 
 
 def parse_args() -> argparse.Namespace:
@@ -86,6 +62,8 @@ def parse_args() -> argparse.Namespace:
 
 
 def enroll(name_override: str | None = None, employee_id_override: str | None = None):
+    initialize_runtime()
+    assert app is not None
     # Gather User Info
     if name_override:
         name = name_override.strip()

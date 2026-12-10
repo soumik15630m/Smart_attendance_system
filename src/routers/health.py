@@ -21,13 +21,8 @@ async def db_health_check(db: AsyncSession = Depends(get_db)):
     Deep probe to verify the Database connection is active.
     """
     try:
-        result = await db.execute(text("SELECT 1"))
-        if result.scalar_one() == 1:
-            return {"status": "up", "database": "connected"}
-        else:
-            raise HTTPException(
-                status_code=500, detail="Database returned unexpected result"
-            )
+        await db.execute(text("SELECT 1"))
+        return {"status": "up", "database": "connected"}
     except Exception as e:  # noqa: BLE001 - any DB failure maps to 503
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

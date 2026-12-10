@@ -7,9 +7,6 @@ from dotenv import load_dotenv
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from src.database import AsyncSessionLocal
-from src.models.attendance import Attendance
-
 script_dir = os.path.dirname(os.path.abspath(__file__))
 if os.path.basename(script_dir) == "scripts":
     project_root = os.path.dirname(script_dir)
@@ -20,6 +17,9 @@ sys.path.append(project_root)
 env_path = os.path.join(project_root, ".env")
 if os.path.exists(env_path):
     load_dotenv(env_path)
+
+from src.database import AsyncSessionLocal
+from src.models.attendance import Attendance
 
 logging.basicConfig(level=logging.CRITICAL)
 logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)
