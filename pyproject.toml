@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "smart-attendance-system"
-version = "1.0.0"
+version = "1.1.0"
 description = "Face Recognition Attendance System with Anti-Spoofing & Edge AI"
 authors = [
     { name="Soumik", email="soumik15630m@gmail.com" },
